@@ -1,0 +1,191 @@
+# =====================================================
+# MODEL-BASED CLUSTER ANALYSIS – SPELLMAN DATASET
+# FULL UPDATED CODE WITH ALL GRAPHS & METRICS
+# =====================================================
+
+import os
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from sklearn.preprocessing import StandardScaler
+from sklearn.mixture import GaussianMixture
+from scipy.stats import ttest_ind
+from scipy.cluster.hierarchy import linkage, dendrogram
+import seaborn as sns
+
+# =====================================================
+# FONT SETTINGS (FIXED AS REQUESTED)
+# =====================================================
+plt.rcParams["font.family"] = "Times New Roman"
+plt.rcParams["font.weight"] = "bold"
+
+TITLE = 22
+LABEL = 20
+TICK = 18
+LEGEND = 16
+FIGSIZE = (10, 6)
+
+# =====================================================
+# FOLDER STRUCTURE
+# =====================================================
+BASE = "Microarray_Clustering_Results"
+PLOT_DIR = f"{BASE}/plots"
+DATA_DIR = f"{BASE}/data"
+RESULT_DIR = f"{BASE}/results"
+
+for d in [BASE, PLOT_DIR, DATA_DIR, RESULT_DIR]:
+    os.makedirs(d, exist_ok=True)
+
+# =====================================================
+# IMPORT DATASET
+# =====================================================
+df = pd.read_csv("Spellman.csv")
+genes = df.iloc[:, 0]
+X = df.iloc[:, 1:].apply(pd.to_numeric, errors="coerce")
+
+# =====================================================
+# PREPROCESSING
+# =====================================================
+X.replace([np.inf, -np.inf], np.nan, inplace=True)
+X = X.fillna(X.median())
+
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(X)
+
+pd.DataFrame(X_scaled, columns=X.columns).assign(Gene=genes)\
+    .to_csv(f"{DATA_DIR}/Spellman_cleaned.csv", index=False)
+
+# =====================================================
+# PREPROCESSING GRAPHS
+# =====================================================
+plt.figure(figsize=FIGSIZE)
+plt.hist(X_scaled.flatten(), bins=50, color="navy")
+plt.title("Preprocessing Histogram", fontsize=TITLE)
+plt.xlabel("Expression", fontsize=LABEL)
+plt.ylabel("Frequency", fontsize=LABEL)
+plt.xticks(fontsize=TICK); plt.yticks(fontsize=TICK)
+plt.savefig(f"{PLOT_DIR}/preprocess_hist.png", dpi=300); plt.close()
+
+plt.figure(figsize=FIGSIZE)
+plt.boxplot(X_scaled, showfliers=False)
+plt.title("Preprocessing Boxplot", fontsize=TITLE)
+plt.xlabel("Samples", fontsize=LABEL)
+plt.ylabel("Expression", fontsize=LABEL)
+plt.xticks(fontsize=TICK); plt.yticks(fontsize=TICK)
+plt.savefig(f"{PLOT_DIR}/preprocess_box.png", dpi=300); plt.close()
+
+plt.figure(figsize=FIGSIZE)
+plt.scatter(X_scaled[:,0], X_scaled[:,1], color="darkgreen", alpha=0.6)
+plt.title("Preprocessing Scatter", fontsize=TITLE)
+plt.xlabel("Sample 1", fontsize=LABEL)
+plt.ylabel("Sample 2", fontsize=LABEL)
+plt.xticks(fontsize=TICK); plt.yticks(fontsize=TICK)
+plt.savefig(f"{PLOT_DIR}/preprocess_scatter.png", dpi=300); plt.close()
+
+# =====================================================
+# T-STATISTIC
+# =====================================================
+mid = X_scaled.shape[1] // 2
+t_stats, _ = ttest_ind(X_scaled[:, :mid], X_scaled[:, mid:], axis=1, equal_var=False)
+
+t_mean = np.mean(t_stats)
+t_sd = np.std(t_stats)
+
+plt.figure(figsize=FIGSIZE)
+plt.hist(t_stats, bins=50, color="darkorange")
+plt.title("T-Statistic Histogram", fontsize=TITLE)
+plt.xlabel("T-Statistic", fontsize=LABEL)
+plt.ylabel("Frequency", fontsize=LABEL)
+plt.xticks(fontsize=TICK); plt.yticks(fontsize=TICK)
+plt.savefig(f"{PLOT_DIR}/tstat_hist.png", dpi=300); plt.close()
+
+plt.figure(figsize=FIGSIZE)
+plt.hist(t_stats, bins=50, density=True, color="purple")
+plt.title("T-Statistic Density", fontsize=TITLE)
+plt.xlabel("T-Statistic", fontsize=LABEL)
+plt.ylabel("Density", fontsize=LABEL)
+plt.xticks(fontsize=TICK); plt.yticks(fontsize=TICK)
+plt.savefig(f"{PLOT_DIR}/tstat_density.png", dpi=300); plt.close()
+
+# =====================================================
+# MODEL-BASED CLUSTERING
+# =====================================================
+bic = []
+models = []
+for k in range(1, 7):
+    gmm = GaussianMixture(n_components=k, random_state=42)
+    gmm.fit(t_stats.reshape(-1, 1))
+    bic.append(gmm.bic(t_stats.reshape(-1, 1)))
+    models.append(gmm)
+
+best_model = models[np.argmin(bic)]
+clusters = best_model.predict(t_stats.reshape(-1, 1))
+
+plt.figure(figsize=FIGSIZE)
+plt.plot(range(1,7), bic, marker="o", color="black")
+plt.title("BIC Plot", fontsize=TITLE)
+plt.xlabel("Number of Clusters", fontsize=LABEL)
+plt.ylabel("BIC", fontsize=LABEL)
+plt.xticks(fontsize=TICK); plt.yticks(fontsize=TICK)
+plt.savefig(f"{PLOT_DIR}/bic_plot.png", dpi=300); plt.close()
+
+plt.figure(figsize=FIGSIZE)
+for c in np.unique(clusters):
+    plt.hist(t_stats[clusters==c], bins=30, density=True, alpha=0.6, label=f"Cluster {c}")
+plt.title("Cluster Density Plot", fontsize=TITLE)
+plt.xlabel("T-Statistic", fontsize=LABEL)
+plt.ylabel("Density", fontsize=LABEL)
+plt.legend(fontsize=LEGEND)
+plt.xticks(fontsize=TICK); plt.yticks(fontsize=TICK)
+plt.savefig(f"{PLOT_DIR}/cluster_density.png", dpi=300); plt.close()
+
+# =====================================================
+# POSTERIOR PROBABILITY
+# =====================================================
+posterior = best_model.predict_proba(t_stats.reshape(-1,1))
+confidence = posterior.max(axis=1)
+
+plt.figure(figsize=FIGSIZE)
+plt.bar(["Prob > 0.8", "Prob ≤ 0.8"],
+        [np.sum(confidence>0.8), np.sum(confidence<=0.8)],
+        color=["green", "red"])
+plt.title("Posterior Probability", fontsize=TITLE)
+plt.ylabel("Gene Count", fontsize=LABEL)
+plt.xticks(fontsize=TICK); plt.yticks(fontsize=TICK)
+plt.savefig(f"{PLOT_DIR}/posterior_bar.png", dpi=300); plt.close()
+
+# =====================================================
+# BIOLOGICAL HEATMAP
+# =====================================================
+plt.figure(figsize=FIGSIZE)
+sns.heatmap(X_scaled[clusters==0][:50], cmap="viridis", cbar=False)
+plt.title("Heatmap – Cluster 0", fontsize=TITLE)
+plt.xlabel("Samples", fontsize=LABEL)
+plt.ylabel("Genes", fontsize=LABEL)
+plt.savefig(f"{PLOT_DIR}/heatmap_cluster0.png", dpi=300); plt.close()
+
+# =====================================================
+# VALIDATION – DENDROGRAM
+# =====================================================
+Z = linkage(t_stats.reshape(-1,1), method="ward")
+plt.figure(figsize=FIGSIZE)
+dendrogram(Z, no_labels=True)
+plt.title("Hierarchical Dendrogram", fontsize=TITLE)
+plt.xlabel("Genes", fontsize=LABEL)
+plt.ylabel("Distance", fontsize=LABEL)
+plt.savefig(f"{PLOT_DIR}/dendrogram.png", dpi=300); plt.close()
+
+# =====================================================
+# SAVE RESULTS
+# =====================================================
+pd.DataFrame({
+    "Gene": genes,
+    "T_statistic": t_stats,
+    "Cluster": clusters,
+    "Posterior_Prob": confidence
+}).to_csv(f"{RESULT_DIR}/gene_clusters.csv", index=False)
+
+print("✅ ALL GRAPHS GENERATED")
+print("✅ ALL METRICS COMPUTED")
+print("✅ RESULTS SAVED SUCCESSFULLY")
